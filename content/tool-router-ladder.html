@@ -13,7 +13,8 @@
           individual decisions and still fail almost every task, because errors compound over the 8–15 steps of a
           real agent episode. On top of the distilled students, the project adds preference and reinforcement
           post-training (DPO and step-level GRPO) and a <strong>confidence router</strong> that hands low-confidence
-          steps back to the teacher, served with vLLM behind a LangGraph graph.
+          steps back to the teacher, served with vLLM behind a LangGraph graph. All three versions are complete:
+          about 6,000 free-running agent episodes, every result reported with 95% confidence intervals.
         </p>
         <div class="highlight-box">
           <p><strong>Zero spend:</strong> every teacher, simulator and judge call runs on OpenRouter's free tier
@@ -125,7 +126,10 @@
         <p>
           A five-bucket failure taxonomy (validated against 30 hand labels at 100% agreement) shows SFT's dominant
           error is <code>call_instead_of_reply</code>: the fine-tuned students over-call tools when the teacher would
-          have answered the customer.
+          have answered the customer. Among wrong tool calls, only one bucket grows with the catalog:
+          <strong>calling a look-alike tool</strong>, which goes from 8.6% to 9.8% to 25.3% of the 3B student's
+          tool-call steps at 16, 40 and 80 tools. Invented tool names stay under 1%, so constrained decoding has
+          almost nothing to fix.
         </p>
       </section>
 
@@ -168,6 +172,14 @@
           mostly by looping on the same lookup until they hit the step limit. Across all 1,800 Stage A episodes there
           were zero parse errors and zero context overflows: the students produce well-formed calls, just not the
           right sequence of them.
+        </p>
+        <p>
+          A single trajectory shows the mechanism. A customer wants to return most of an order. The teacher's second
+          step asks for her email; she answers, and the return goes through. The 3B student's second step calls a
+          distractor tool that does not exist in the environment. In forced evaluation that is one wrong step out of
+          a dozen. Free-running, the student now has no user ID and has not asked for one, so it guesses an email,
+          then three zip codes, then repeats the same lookup until τ² ends the episode. The customer never speaks a
+          second time.
         </p>
         <p>* The 3B 16-tool cell stopped at 263/300 episodes when the simulator model lost its
           provider; it is reported as a partial result and never topped up with a different simulator.</p>
@@ -213,6 +225,32 @@
           called 87–90% of the time, with zero parse errors. The 0.5B student shows the same pattern (28.6% → 33.5%
           at 40 tools).
         </p>
+        <p>
+          <strong>The headline comparison</strong> put the 3B SFT and GRPO adapters through 300 free-running
+          episodes each at 16 and 80 tools, under the re-pinned simulator (teacher 60.3% at 80 tools):
+        </p>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>3B student</th>
+                <th>Reply steps answered as replies</th>
+                <th>Task success, 16 tools</th>
+                <th>Task success, 80 tools</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>SFT</td><td>55.0%</td><td>9.0% (7.9–10.1)</td><td>1.7% (−0.4–3.7)</td></tr>
+              <tr><td><strong>GRPO</strong></td><td><strong>78.9%</strong></td><td><strong>12.7%</strong> (9.2–16.1)</td><td>1.0% (−0.1–2.1)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          GRPO's +3.7 points at 16 tools has a paired-by-seed 95% CI of −0.3 to +7.7, so five seeds can't separate
+          it from zero, and at 80 tools neither method gets off the floor. GRPO fixes over-calling, but the error
+          that grows with the catalog is choosing between similar real tools, and one such mistake is enough to sink
+          an episode.
+        </p>
       </section>
 
       <section class="content-section">
@@ -234,6 +272,54 @@
           concurrency 1 and throughput saturating around 0.13 decisions/s by concurrency 8: an honest latency floor
           dominated by prefill, and the input for the deployment stage rather than a deployable configuration.
         </p>
+        <p>
+          <strong>The escalation sweep</strong> ran the router end to end: the 3B student at 80 tools, four
+          thresholds, 300 episodes each.
+        </p>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Threshold</th>
+                <th>Turns sent to the teacher</th>
+                <th>Task success (95% CI)</th>
+                <th>Share of teacher success</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Student only</td><td>0%</td><td>1.7% (−0.4–3.7)</td><td>3%</td></tr>
+              <tr><td>0.50</td><td>13.4%</td><td>9.7% (3.9–15.4)</td><td>16%</td></tr>
+              <tr><td>0.70</td><td>38.5%</td><td>27.0% (22.5–31.5)</td><td>45%</td></tr>
+              <tr><td>0.85</td><td>66.9%</td><td>44.0% (38.6–49.4)</td><td>73%</td></tr>
+              <tr><td><strong>0.95</strong></td><td>88.1%</td><td><strong>54.3%</strong> (51.2–57.5)</td><td>90%</td></tr>
+              <tr><td>Teacher only</td><td>100%</td><td>60.3% (56.4–64.3)</td><td>100%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The confidence signal is good per step (AUROC 0.811 at 80 tools), but success rises almost in a straight
+          line with the share of turns handed over. One missed error sinks an episode, so the router has to catch
+          nearly all of them, and at 80 tools the student is unsure of most turns.
+        </p>
+      </section>
+
+      <section class="content-section">
+        <h2>Serving on a T4</h2>
+        <p>
+          The 3B student was benchmarked on a single Kaggle T4 with vLLM, replaying the recorded prompts, with each
+          configuration's accuracy paired against its fp16 parent.
+        </p>
+        <ul>
+          <li><strong>Prefix caching</strong> is the biggest lever: p50 latency at 80 tools drops from 33.7 s to
+            8.3 s at concurrency 1, because the long tool catalog is shared across requests.</li>
+          <li><strong>Guided decoding</strong> takes hallucinated tool names from 0.9% to 0.0% with no change in
+            step agreement or latency, so it is the recommended setting.</li>
+          <li><strong>GPTQ (W4A16)</strong> is about 2.5× faster (p50 1.6 s vs 4.1 s) but answers 9–16 points more
+            reply steps with a tool call, the wrong trade for an agent that runs whole conversations, so it was not
+            adopted.</li>
+          <li><strong>Multi-LoRA:</strong> three adapters on one server cost nothing with one in use and about
+            10–20% when requests alternate between them.</li>
+        </ul>
       </section>
 
       <section class="content-section">
@@ -248,7 +334,7 @@
             so intervals are taken across episodes; a step-level CI would be about three times too narrow.</li>
           <li><strong>No silent skips:</strong> forced evaluation refuses a completions file with any missing step,
             since skipping would inflate agreement on exactly the hard cases.</li>
-          <li><strong>CI:</strong> GitHub Actions runs ruff, pyright, 353 pytest tests and smoke runs, with a test
+          <li><strong>CI:</strong> GitHub Actions runs ruff, pyright, 429 pytest tests and smoke runs, with a test
             that keeps torch out of the core modules so CI stays light.</li>
         </ul>
       </section>
@@ -265,15 +351,20 @@
           <li><strong>GRPO beats DPO here.</strong> Step-level GRPO with execution-checked rewards improved every
             catalog; DPO collapsed or regressed.</li>
           <li><strong>Route on tool-name confidence.</strong> It is the stronger escalation signal (AUROC 0.797).</li>
+          <li><strong>Routing doesn't rescue whole conversations.</strong> Reaching 90% of the teacher's success
+            still sends 86% of turns to the teacher.</li>
+          <li><strong>Look-alike tools are the real limit.</strong> It is the one error that grows with the catalog,
+            and neither GRPO nor constrained decoding fixes it.</li>
         </ul>
       </section>
 
       <section class="content-section">
-        <h2>Status and Next Steps</h2>
+        <h2>What I'd Ship</h2>
         <p>
-          The project is in active development. Version 1 (SFT ladder, forced and free-running evaluation, router)
-          is complete and being written up; GRPO for the 3B student is training on Kaggle. Next are the headline
-          free-running comparison of SFT vs GRPO at 3B under the current simulator, the escalation sweep (Stage D)
-          across four thresholds, and a 7B rung once GPU budget allows.
+          For a multi-turn customer-service agent, the frontier model, at every catalog size measured: the best small
+          student completes 9–13% of tasks alone at 16 tools against the teacher's 60%. Where the 3B student is worth
+          it is single, checked decisions over a short, fixed catalog (which tool a request needs, or whether it
+          needs one), with guided decoding on and the GRPO adapter. Not run: a 7B rung and episode-level RL; the full
+          write-up, figures and reproduction steps are in the repository README.
         </p>
       </section>

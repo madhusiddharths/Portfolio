@@ -143,7 +143,7 @@ export const PROJECTS: Project[] = [
     repo: "https://github.com/madhusiddharths/the_llm_project",
     results: [
       { value: "73% → 7.7%", label: "step agreement vs task success, 1.5B student" },
-      { value: "48%", label: "task success of the 550B teacher" },
+      { value: "1.7% → 54.3%", label: "task success when the router escalates to the teacher" },
       { value: "0.797", label: "AUROC of the confidence router" },
       { value: "GRPO > DPO", label: "step-level GRPO improved every catalog" },
     ],
