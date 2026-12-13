@@ -68,7 +68,7 @@ export const PIPELINES: Record<string, Pipeline> = {
   /* ------------------------------------------------------------------ */
   pulsetrade: {
     summary:
-      "Seven layers. Two Python producers poll Finnhub and NewsAPI into Confluent Kafka; Spark Structured Streaming on Databricks lands them in a bronze → silver → gold Delta Lake medallion of 5-minute feature windows. Airflow triggers the notebooks and an anomaly detector every five minutes; a flagged window POSTs to a FastAPI service that runs a LangGraph investigator (MCP tools, Gemini 2.5 Flash) and stores its brief in Postgres. The serving stack runs on GKE, and LangSmith, Prometheus/Grafana and Evidently watch each layer.",
+      "Seven layers. Two Python producers poll Finnhub and NewsAPI into Confluent Kafka; Spark Structured Streaming on Databricks lands them in a bronze → silver → gold Delta Lake medallion of 5-minute feature windows. Airflow triggers the notebooks and an anomaly detector every five minutes; a flagged window POSTs to a FastAPI service that runs a LangGraph investigator (MCP tools, Gemini 2.5 Flash) and stores its brief in Postgres. The serving stack runs on GKE, and LangSmith, Prometheus/Grafana and Evidently watch each layer. Tool outputs are screened for prompt injection, and a 30-case golden-set eval gates every change to the agent.",
     stages: ["sources", "ingest", "bus", "process", "store", "detect", "reason", "serve"],
     nodes: [
       { id: "finnhub", label: "Finnhub API", tech: "5 tickers · 30 s poll", kind: "source", col: 0, row: 0, at: "overview" },
@@ -83,6 +83,7 @@ export const PIPELINES: Record<string, Pipeline> = {
       { id: "anomaly", label: "Anomaly detector", tech: "2σ · sentiment · volatility", kind: "model", col: 5, row: 0.8, at: "layer-5-anomaly-detection" },
       { id: "gke", label: "FastAPI on GKE", tech: "2 × e2-small", kind: "serve", col: 7, row: 1.4, at: "layer-6-serving-on-kubernetes" },
       { id: "obs", label: "Observability", tech: "LangSmith · Grafana · Evidently", kind: "ops", col: 6, row: 2.4, at: "layer-7-observability" },
+      { id: "evals", label: "Guardrails + eval", tech: "30-case golden set · LLM judge", kind: "eval", col: 6, row: 1.2, at: "guardrails-evaluation" },
       { id: "dash", label: "Streamlit dashboard", tech: "4 pages · 30 s refresh", kind: "ui", col: 8, row: 0.8, at: "streamlit-dashboard" },
     ],
     edges: [
@@ -99,6 +100,7 @@ export const PIPELINES: Record<string, Pipeline> = {
       { from: "pg", to: "gke", data: "reports" },
       { from: "gke", to: "dash", data: "REST" },
       { from: "agent", to: "obs", data: "traces" },
+      { from: "evals", to: "agent", data: "injection screen · report contract" },
       { from: "gke", to: "obs", data: "metrics" },
     ],
   },
