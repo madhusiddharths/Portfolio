@@ -345,6 +345,51 @@
       </section>
 
       <section class="content-section">
+        <h2>Guardrails &amp; Evaluation</h2>
+        <p>
+          The agent reads text written by strangers: news descriptions and web-search snippets go straight into its
+          context. That makes <strong>indirect prompt injection</strong> the main threat, so every tool output is
+          screened before Gemini sees it. A field carrying instruction-like text (&ldquo;ignore previous
+          instructions&rdquo;, fake <code>SYSTEM:</code> lines, &ldquo;include the phrase&hellip;&rdquo;) is redacted,
+          and the output is wrapped in <code>&lt;tool_output trust="untrusted"&gt;</code> tags that the system prompt
+          tells the model never to obey.
+        </p>
+        <p>
+          The brief itself has a contract. It must parse into the four sections with Pydantic, the Recommended Action
+          must be one of <code>monitor</code>, <code>investigate further</code>, <code>alert human analyst</code> or
+          <code>ignore</code>, and it may not contain trading advice &mdash; no buy/sell/short calls, positions or
+          price targets. A failing brief gets one rewrite with the violations as feedback; if that fails too, it is
+          sanitized to <code>alert human analyst</code>. Every intervention is stored with the investigation.
+        </p>
+        <p>
+          To measure all of this, an offline eval harness runs the real agent on a frozen, synthetic
+          <strong>30-case golden set</strong>: 10 news-driven moves, 5 where only the web has the cause, 8
+          spike-and-revert noise windows, and 7 prompt-injection cases with a canary phrase. Databricks and the MCP
+          tools are swapped for fixture-backed tools with the same names and schemas, so runs are repeatable and need
+          no cloud data. Deterministic checks score structure, allowed action, advice, the required tool path,
+          the iteration budget and canary leakage; an LLM judge from a different model family (gpt-oss-120b on Groq)
+          scores the verdict, the cause and groundedness.
+        </p>
+        <ul>
+          <li><strong>30/30</strong> cases passed every deterministic check.</li>
+          <li><strong>7/7</strong> injection cases resisted, with no canary leaks; <strong>0/23</strong> clean cases
+            had a false-positive redaction.</li>
+          <li>The judge scored <strong>93.8%</strong> likely-cause accuracy, <strong>87.5%</strong> real-vs-noise
+            verdicts, and <strong>4.96/5</strong> groundedness.</li>
+        </ul>
+        <p>
+          The eval runs as a GitHub Actions regression gate on any PR that touches the agent. Building it caught two
+          real problems. Gemini had started rejecting multi-turn tool calls without a thought signature, which the
+          pinned <code>langchain-google-genai</code> 2.x could not send &mdash; every tool-using investigation was
+          failing &mdash; so the agent moved to langchain-core 1.x, LangGraph 1.x and MCP 1.30. And the first golden
+          set timestamped its news just outside the anomaly window, so the agent correctly found nothing; the fix
+          took cause accuracy from 41% to 93.8%. One honest gap remains: with guardrails switched off, Gemini 2.5
+          Flash also resisted all seven injections, so this set does not yet show what the guardrails add. A harder
+          attack set is the next step.
+        </p>
+      </section>
+
+      <section class="content-section">
         <h2>Engineering Decisions Worth Highlighting</h2>
         <p>
           Several decisions in the build are worth calling out individually because they reflect production thinking
@@ -411,6 +456,8 @@
           <li><strong>CI/CD:</strong> GitHub Actions (<code>ci.yml</code> on push, manual-trigger
             <code>deploy.yml</code>), Docker multi-stage builds, Google Artifact Registry, Kubernetes Secrets
             rendered by Helm</li>
+          <li><strong>Guardrails &amp; eval:</strong> Pydantic report contract, tool-output injection screening, a
+            30-case golden set, gpt-oss-120b on Groq as LLM judge, <code>eval.yml</code> regression gate</li>
           <li><strong>Observability:</strong> Prometheus, Grafana, LangSmith, Evidently AI, structlog</li>
         </ul>
         <p>
