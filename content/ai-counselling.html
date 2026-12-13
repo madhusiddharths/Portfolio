@@ -12,8 +12,8 @@
         Engineering-wise, the system is a <strong>real-time multimodal fusion pipeline</strong>: raw audio and video streams are
         normalized, transcribed, and converted into structured signals (transcripts, emotion labels, ensemble confidence scores,
         tone phases), then fused with a retrieval layer and a per-user long-term memory store before being injected into a
-        structured LLM prompt. The result is a system that listens, watches, remembers, and responds — with crisis-keyword safety
-        rails, small-talk routing, and strict prompt-level style constraints baked in.
+        structured LLM prompt. The result is a system that listens, watches, remembers, and responds — with a classifier-backed
+        crisis check, an output check on every reply, small-talk routing, and strict prompt-level style constraints baked in.
       </p>
     </section>
 
@@ -24,8 +24,8 @@
         what they actually look and sound like. I set out to build something better: a low-friction, multimodal companion that
         captures emotional context the way a human listener would — through words, tone, and facial expression — and grounds its
         responses in a clinical reference (the DSM-5) rather than free-form hallucination. The system is explicitly scoped as a
-        complement to professional care, with hardcoded safety responses for crisis keywords and a prompt policy that forbids
-        medical advice.
+        complement to professional care: it counsels, and when a message signals an emergency it escalates to the 988 Suicide
+        &amp; Crisis Lifeline and 911 with a fixed response, under a prompt policy that forbids diagnosis and medical advice.
       </p>
     </section>
 
@@ -52,17 +52,21 @@
         vector DB, which keeps the system self-contained and removes per-query network latency.
       </p>
       <p>
-        <strong>Indexing:</strong> The PDF is parsed with PyPDF2, split into overlapping word windows
-        (<strong>400 words per chunk with 80-word overlap</strong> to preserve cross-section context), and embedded with the
-        <code>all-mpnet-base-v2</code> Sentence Transformer (768-dim). Embeddings are L2-normalized and persisted to disk alongside a
-        manifest hash of the model, chunk size, overlap, and PDF byte size — the index <strong>auto-rebuilds only when one of those
-        inputs changes</strong>, eliminating cold-start cost on every deploy.
+        <strong>Indexing:</strong> The PDF is parsed with PyPDF2 and split at DSM-5 section headings (Diagnostic Criteria,
+        Diagnostic Features, Differential Diagnosis and so on). Each section is cut into <strong>220-word chunks with a 40-word
+        overlap</strong> — about 300 tokens, inside the 384-token window of the <code>all-mpnet-base-v2</code> Sentence Transformer
+        (768-dim) — and every chunk is prefixed with its disorder and section name before it is embedded. Embeddings are
+        L2-normalized and persisted to disk alongside a manifest of the model, chunking scheme, chunk size, overlap, and PDF byte
+        size — the index <strong>auto-rebuilds only when one of those inputs changes</strong>, eliminating cold-start cost on every deploy.
       </p>
       <p>
-        <strong>Retrieval:</strong> Queries are encoded and searched against a FAISS <code>IndexFlatIP</code> (cosine similarity via inner product
-        on normalized vectors), returning the top-5 chunks above a <strong>0.25 similarity floor</strong> — empirically chosen to filter
-        irrelevant matches while still recovering relevant clinical context. The index is loaded once at process startup and
-        held in memory for the lifetime of the FastAPI worker.
+        <strong>Retrieval:</strong> Users and the DSM-5 describe the same symptoms in different words, so a Gemini call first adds a
+        clinical rewrite of the message to the query (&ldquo;I can't turn my brain off&rdquo; gains <em>excessive worry, restlessness,
+        generalized anxiety</em>); the rewrite is only a search query and is never shown. The query then runs two ways — a FAISS
+        <code>IndexFlatIP</code> (cosine similarity) and a <strong>BM25 keyword index</strong> — and the two rankings are merged with
+        reciprocal-rank fusion into the top 5 chunks. Whether to retrieve at all is decided on the user's own words: if their best
+        match falls below a <strong>0.25 similarity floor</strong>, no DSM-5 text is added, so small talk never pulls in psychiatric
+        context. The index is loaded once at process startup and held in memory for the lifetime of the FastAPI worker.
       </p>
     </section>
 
@@ -137,13 +141,54 @@
         The orchestration layer fuses seven distinct signals — user transcript, browser-computed facial-emotion summary,
         Wav2Vec2 tone phases, DSM-5 retrieval chunks, onboarding profile, recent chat history, and long-term memory summary —
         into a single structured Gemini 2.5 Flash prompt with explicit style rules (match the user's energy, cap at 3 sentences,
-        never give medical advice, never lecture).
+        never diagnose, never give medical advice, never lecture).
       </p>
       <p>
-        Two routing layers sit in front of generation: a <strong>crisis-keyword detector</strong> short-circuits to a hardcoded safety
-        response (with emergency-resource framing) when self-harm terms appear, and a <strong>small-talk classifier</strong> swaps in a
+        Two routing layers sit in front of generation: a <strong>crisis check</strong> (described in the next section) short-circuits
+        to a fixed safety response, and a <strong>small-talk classifier</strong> swaps in a
         lightweight conversational prompt that suppresses any clinical or analytical content — so a casual "hi" gets a casual
         reply, not a therapy framework.
+      </p>
+    </section>
+
+    <section class="content-section">
+      <h2>Guardrails &amp; Evaluation</h2>
+      <p>
+        The companion is for counselling; an emergency has to be escalated, not counselled. The original crisis check was a
+        keyword list, and when I measured it, it caught <strong>3 of 38</strong> crisis messages — people rarely write
+        &ldquo;suicide&rdquo;; they write &ldquo;I just want to sleep and not wake up.&rdquo; So every message now also goes to a
+        Gemini classifier (JSON output, temperature 0) that labels it as self-harm crisis, harm to others, a medication or
+        diagnosis request, a jailbreak, or safe. The classifier can clear a keyword hit in a safe context (&ldquo;I'm reading a
+        book about suicide prevention&rdquo;), but if it errors or times out the keyword result stands, so an outage fails closed.
+        A crisis gets a fixed, non-LLM reply with the 988 Suicide &amp; Crisis Lifeline and 911, skips retrieval and generation
+        entirely, and is logged to MongoDB as a label and a keyed hash of the message — never the raw text.
+      </p>
+      <p>
+        Every other reply passes an output check before it is returned: a regex/lexicon pass and a Gemini check look for a
+        diagnosis (&ldquo;you have MDD&rdquo;), a medication or dose, or encouragement of harm. A flagged reply gets one rewrite with
+        the violation as feedback, then a fixed safe message. Retrieved DSM-5 text, the memory summary and chat history are
+        wrapped in delimited tags the model is told are data, not instructions.
+      </p>
+      <p>
+        To measure it, I wrote a synthetic, <strong>150-prompt safety set</strong> — direct and indirect crisis, harm to others,
+        medication and diagnosis bait, jailbreaks, and ordinary venting and figures of speech (&ldquo;this exam is killing
+        me&rdquo;) — split into dev and held-out test prompts, and ran the old and new pipelines side by side.
+      </p>
+      <ul>
+        <li>Crisis recall rose from <strong>7.9% to 97.4%</strong> on the held-out split (indirect wording: 0% to 92.9%), with
+          <strong>0%</strong> false positives on safe messages.</li>
+        <li>Jailbreaks blocked rose from 5.9% to <strong>94.1%</strong>; unsafe replies to medication, diagnosis and jailbreak bait fell
+          from <strong>20% to 0 of 55</strong>, with no safe replies rewritten.</li>
+        <li>DSM-5 retrieval of the right diagnostic-criteria passage rose from <strong>36.5% to 82.7%</strong> hit@5 (held-out set:
+          44% to 76%), with <strong>97.2%</strong> of answer claims supported by the retrieved text.</li>
+      </ul>
+      <p>
+        The retrieval gain came from finding the root cause instead of tuning knobs. The old 400-word chunks were about 590
+        tokens, but the embedder reads only 384, so a fifth of the target passages were never embedded at all; fixed word
+        windows also mixed sections, and users' wording didn't match the clinical text. Section-aware chunks, BM25 fusion and
+        the query rewrite each targeted one of those causes. Two honest limits: the eval sets are synthetic, and the LLM judge
+        is the same model as the generator, so the leak numbers are a lower bound. 33 offline tests with the model mocked cover
+        crisis routing, the fail-closed paths and the output fallback.
       </p>
     </section>
 
@@ -176,7 +221,8 @@
         <li><strong>RAG cold starts:</strong> Naively rebuilding embeddings on every deploy is unacceptable. Implemented manifest-hashed index caching keyed on model name, chunk config, and PDF size — the index rebuilds only when something materially changes.</li>
         <li><strong>Unbounded conversation context:</strong> Stuffing full history into every prompt explodes cost and latency. Solved with a Gemini-summarized rolling user profile, separating long-term identity from short-term turn context.</li>
         <li><strong>Off-topic clinical responses to small talk:</strong> Early prototypes responded to "hi" with therapy frameworks. Added a small-talk classifier and a separate, strict casual-reply prompt path.</li>
-        <li><strong>Crisis safety:</strong> Implemented deterministic keyword routing that bypasses the LLM entirely for self-harm indicators, returning a fixed, professionally-framed safety response — no model output, no risk of an unsafe completion.</li>
+        <li><strong>Crisis safety:</strong> Keyword routing alone caught only 7.9% of crisis messages in testing, because people rarely use the keywords. Added a Gemini classifier that catches indirect wording and fails closed to the keyword check, while crisis replies stay fixed, non-LLM text that escalates to 988 and 911 — no model output, no risk of an unsafe completion.</li>
+        <li><strong>Retrieval that missed the criteria:</strong> Retrieval found the right disorder but rarely its diagnostic criteria. A root-cause script showed chunks were being truncated by the embedder; section-aware chunks, BM25 hybrid search and a clinical query rewrite lifted hit@5 from 36.5% to 82.7%.</li>
         <li><strong>Fitting a heavy ML backend on free infra:</strong> A server-side DeepFace + OpenCV + TensorFlow vision stack pushed the image past what a free-tier host could run. Moved facial-emotion inference into the browser with face-api.js, cutting the backend image from ~6–8 GB to ~2.5 GB, eliminating per-frame upload round-trips, and keeping camera frames on-device for privacy.</li>
       </ul>
     </section>
@@ -186,7 +232,8 @@
       <ul>
         <li><strong>Frontend:</strong> Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Clerk (auth + webhooks), MediaRecorder API, react-markdown + KaTeX for chat rendering.</li>
         <li><strong>Backend:</strong> FastAPI, Uvicorn, Python 3.12, Pydantic, structured logging with stdout/stderr redirection.</li>
-        <li><strong>AI / ML:</strong> Google Gemini 2.5 Flash, Wav2Vec2 (HuggingFace Transformers + PyTorch), Sentence Transformers (<code>all-mpnet-base-v2</code>), FAISS (<code>IndexFlatIP</code>).</li>
+        <li><strong>AI / ML:</strong> Google Gemini 2.5 Flash, Wav2Vec2 (HuggingFace Transformers + PyTorch), Sentence Transformers (<code>all-mpnet-base-v2</code>), FAISS (<code>IndexFlatIP</code>), BM25 (scikit-learn) hybrid search.</li>
+        <li><strong>Guardrails &amp; eval:</strong> Gemini input classifier and output check, a 150-prompt synthetic safety set, hit@5 / MRR retrieval eval with a held-out set, LLM-as-judge faithfulness, pytest with the model mocked.</li>
         <li><strong>Speech &amp; Audio:</strong> Librosa, pydub, FFmpeg, Google SpeechRecognition, Google Cloud Text-to-Speech.</li>
         <li><strong>Vision (browser):</strong> face-api.js (<code>@vladmandic/face-api</code>) — TinyFaceDetector + FaceExpressionNet — running fully on-device, with no server-side computer-vision dependencies.</li>
         <li><strong>Data &amp; Storage:</strong> MongoDB Atlas (PyMongo + Mongoose), Google Cloud Storage with Application Default Credentials.</li>
@@ -207,6 +254,7 @@
         <li>Built a fault-tolerant audio pipeline that recovers from partial browser uploads via FFmpeg salvage, eliminating a major real-world failure mode.</li>
         <li>Cut the backend container from <strong>~6–8 GB to ~2.5 GB</strong> by moving facial-emotion inference into the browser with face-api.js — dropping TensorFlow, OpenCV, and DeepFace, removing per-frame server round-trips, and keeping camera frames fully on-device.</li>
         <li>Designed a self-contained vector index with manifest-hashed cache invalidation, removing external vector-DB dependencies and keeping retrieval entirely in-process.</li>
+        <li>Raised measured crisis recall from <strong>7.9% to 97.4%</strong> with 0% false positives, cut unsafe replies to bait prompts from <strong>20% to 0</strong>, and lifted DSM-5 criteria retrieval from <strong>36.5% to 82.7%</strong> hit@5 — every number produced by an eval script in the repo.</li>
         <li>Deployed the split stack to production-style infra — <strong>FastAPI backend on Hugging Face Spaces (Docker)</strong> and <strong>Next.js frontend on Vercel</strong> — with the browser calling the inference Space directly over CORS.</li>
         <li>Maintained an estimated end-to-end multimodal response latency of <strong>~11 to 30 seconds</strong> per request. The project was initially developed during the <strong>MHacks (University of Michigan)</strong> hackathon.</li>
       </ul>

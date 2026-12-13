@@ -178,7 +178,7 @@ export const PROJECTS: Project[] = [
     domain: "Multimodal AI · Wellbeing",
     summary:
       "A counselling assistant that grounds its replies in the DSM-5 through retrieval, reads tone of voice and facial emotion alongside the words, and keeps long-term memory, with a safety-routing layer in front of the model.",
-    tech: ["FastAPI", "GCP", "MongoDB", "TypeScript", "Docker", "Node.js", "Python", "Gemini API", "Hugging Face"],
+    tech: ["FastAPI", "GCP", "MongoDB", "TypeScript", "Docker", "Node.js", "Python", "Gemini API", "Hugging Face", "PyTorch", "scikit-learn", "NLP"],
     thumb: `${IMG}/ai_chatbot.png`,
     repo: "https://github.com/madhusiddharths/aicounselling",
     live: "/work/coming-soon/?p=ai-counselling&s=live",
