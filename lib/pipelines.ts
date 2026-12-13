@@ -236,7 +236,7 @@ export const PIPELINES: Record<string, Pipeline> = {
   /* ------------------------------------------------------------------ */
   "ai-counselling": {
     summary:
-      "Three tiers. A Next.js 15 app on Vercel handles Clerk auth, the chat/voice/video UI and in-browser facial-emotion detection, and uploads recordings to Google Cloud Storage. It calls a Dockerised FastAPI backend on a Hugging Face Space directly. The backend fuses the message, voice tone, transcript, emotion counts, retrieved DSM-5 passages, a MongoDB long-term memory and the questionnaire into one Gemini prompt — behind a crisis keyword check — and returns text plus Google TTS audio.",
+      "Three tiers. A Next.js 15 app on Vercel handles Clerk auth, the chat/voice/video UI and in-browser facial-emotion detection, and uploads recordings to Google Cloud Storage. It calls a Dockerised FastAPI backend on a Hugging Face Space directly. The backend fuses the message, voice tone, transcript, emotion counts, retrieved DSM-5 passages, a MongoDB long-term memory and the questionnaire into one Gemini prompt — behind a keyword + Gemini crisis classifier that escalates emergencies to 988 — and returns text plus Google TTS audio after an output check for diagnosis, medication and harm. A 150-prompt safety set and a held-out retrieval set measure both.",
     stages: ["client", "capture", "backend", "context", "reason", "reply"],
     nodes: [
       { id: "ui", label: "Next.js app", tech: "Vercel · Clerk auth", kind: "ui", col: 0, row: 1, at: "core-user-experience" },
@@ -244,9 +244,10 @@ export const PIPELINES: Record<string, Pipeline> = {
       { id: "gcs", label: "GCS media", tech: "users/<id>/ prefixes", kind: "store", col: 1, row: 2, at: "voice-analysis-pipeline" },
       { id: "api", label: "FastAPI", tech: "Docker · HF Space", kind: "serve", col: 2, row: 1, at: "voice-analysis-pipeline" },
       { id: "stt", label: "Speech + tone", tech: "Google STT · pitch/energy", kind: "transform", col: 3, row: 2, at: "speech-to-text-robustness" },
-      { id: "rag", label: "DSM-5 retrieval", tech: "FAISS · embeddings", kind: "store", col: 3, row: 0, at: "retrieval-augmented-generation-over-the-dsm-5" },
+      { id: "rag", label: "DSM-5 retrieval", tech: "FAISS + BM25 · query rewrite", kind: "store", col: 3, row: 0, at: "retrieval-augmented-generation-over-the-dsm-5" },
       { id: "mem", label: "Long-term memory", tech: "MongoDB · summaries", kind: "store", col: 3, row: 1, at: "long-term-memory-conversation-state" },
-      { id: "safety", label: "Safety + routing", tech: "crisis check · small talk", kind: "agent", col: 4, row: 1, at: "llm-prompting-routing-safety" },
+      { id: "safety", label: "Safety + routing", tech: "crisis classifier · small talk", kind: "agent", col: 4, row: 1, at: "llm-prompting-routing-safety" },
+      { id: "evals", label: "Guardrails + eval", tech: "150-prompt safety set · output check", kind: "eval", col: 4, row: 2.2, at: "guardrails-evaluation" },
       { id: "gemini", label: "Gemini", tech: "fused prompt", kind: "model", col: 5, row: 1, at: "llm-prompting-routing-safety" },
       { id: "tts", label: "Google TTS", tech: "base64 audio", kind: "serve", col: 6, row: 1, at: "data-strategy-apis-output" },
     ],
@@ -258,6 +259,7 @@ export const PIPELINES: Record<string, Pipeline> = {
       { from: "gcs", to: "stt", data: "recording" },
       { from: "stt", to: "safety", data: "transcript + tone" },
       { from: "api", to: "safety", data: "turn" },
+      { from: "evals", to: "safety", data: "crisis screen · output check" },
       { from: "rag", to: "gemini", data: "passages" },
       { from: "mem", to: "gemini", data: "user summary" },
       { from: "safety", to: "gemini", data: "routed prompt" },
