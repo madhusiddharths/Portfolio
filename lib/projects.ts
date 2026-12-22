@@ -181,7 +181,7 @@ export const PROJECTS: Project[] = [
     tech: ["FastAPI", "GCP", "MongoDB", "TypeScript", "Docker", "Node.js", "Python", "Gemini API", "Hugging Face", "PyTorch", "scikit-learn", "NLP"],
     thumb: `${IMG}/ai_chatbot.png`,
     repo: "https://github.com/madhusiddharths/aicounselling",
-    live: "/work/coming-soon/?p=ai-counselling&s=live",
+    live: "https://aicounselling-1061483926543.us-central1.run.app",
     liveKind: "app",
     results: [
       { value: "6", label: "AI/ML systems behind one conversation" },
