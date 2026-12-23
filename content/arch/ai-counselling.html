@@ -1,20 +1,18 @@
 <p>
-        The platform is split across three tiers. The <strong>Next.js 15 frontend deploys to Vercel</strong> and now does real work
-        of its own — Clerk auth, the chat/voice/video UI, and on-device facial-emotion inference. The
-        <strong>FastAPI inference backend is containerized with Docker and deployed to a Hugging Face Space</strong> (the
-        <code>Dockerfile</code> + <code>docker-compose</code> still run it locally). Around them sit managed cloud dependencies:
-        MongoDB Atlas, Google Cloud Storage, Google Generative AI, and Google Speech/TTS.
+        The platform runs on <strong>Google Cloud Run</strong> as two services that sleep when idle. The <strong>Next.js 15
+        site</strong> does real work of its own: Clerk auth, the chat/voice/video UI, and on-device facial-emotion inference. The
+        <strong>FastAPI inference backend</strong> runs separately in a larger container, so opening a page doesn't pay for it.
+        Around them sit managed dependencies: MongoDB Atlas, Clerk, Google Gemini, and Google Speech/TTS.
       </p>
       <p>
-        The browser talks to the Space <strong>directly</strong> — the backend ships a permissive CORS layer, and the Space URL is
-        inlined into the bundle at build time — so there is no proxy hop between client and inference. Authentication is handled by
-        Clerk on both client and server, with a webhook route under <code>/api/webhooks/clerk</code> that syncs user lifecycle
-        events into MongoDB. All media writes are namespaced under <code>users/&lt;clerk_user_id&gt;/</code> prefixes in GCS for
-        tenant isolation. A deliberate architectural decision — moving facial-emotion detection from the server into the browser —
-        let the backend image drop TensorFlow, OpenCV, and the DeepFace detector models, shrinking it from <strong>~6–8 GB to ~2.5 GB</strong>
-        so it fits a free-tier Space and wakes from idle quickly.
+        The browser talks to the backend <strong>directly</strong>. CORS is limited to the site's own origins and the backend URL is
+        inlined into the bundle at build time, so there is no proxy hop between client and inference. The backend verifies the
+        Clerk session token on every reply route, or counts the caller as a guest, and applies daily usage caps. A webhook route
+        under <code>/api/webhooks/clerk</code> syncs user lifecycle events into MongoDB. Recordings are processed in a temporary
+        file and never stored. Running both local models on ONNX Runtime instead of PyTorch cut the backend image from
+        <strong>3.55 GB to 1.33 GB</strong> (compressed), which took the wake-up from about 50 seconds to 30.
       </p>
       <figure>
-        <img src="/img/ai_counceling/architecture.svg" alt="AI-Counselling architecture diagram — browser/Vercel tier, FastAPI inference on Hugging Face Spaces, and managed cloud services" />
-        <figcaption>Figure 1: End-to-end architecture — a Next.js/Vercel browser tier (with in-browser face-api.js emotion detection), a FastAPI inference layer on Hugging Face Spaces, and managed cloud services, fused through a shared multimodal Gemini prompt.</figcaption>
+        <img src="/img/ai_counceling/architecture.svg" alt="AI-Counselling architecture diagram — Next.js site and FastAPI inference backend on Google Cloud Run, and managed cloud services" />
+        <figcaption>Figure 1: End-to-end architecture — a Next.js site on Cloud Run (with in-browser face-api.js emotion detection), a FastAPI inference backend on Cloud Run, and managed cloud services, fused through a multimodal Gemini prompt.</figcaption>
       </figure>

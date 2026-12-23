@@ -177,15 +177,15 @@ export const PROJECTS: Project[] = [
     name: "AI-counselling",
     domain: "Multimodal AI · Wellbeing",
     summary:
-      "A counselling assistant that grounds its replies in the DSM-5 through retrieval, reads tone of voice and facial emotion alongside the words, and keeps long-term memory, with a safety-routing layer in front of the model.",
-    tech: ["FastAPI", "GCP", "MongoDB", "TypeScript", "Docker", "Node.js", "Python", "Gemini API", "Hugging Face", "PyTorch", "scikit-learn", "NLP"],
+      "A counselling assistant that grounds its replies in the DSM-5 through retrieval, reads facial emotion and a rough hint of vocal tone alongside the words, and keeps long-term memory, with a safety-routing layer in front of the model.",
+    tech: ["FastAPI", "GCP", "MongoDB", "TypeScript", "Docker", "Node.js", "Python", "Gemini API", "Hugging Face", "PyTorch", "NLP"],
     thumb: `${IMG}/ai_chatbot.png`,
     repo: "https://github.com/madhusiddharths/aicounselling",
     live: "https://aicounselling-1061483926543.us-central1.run.app",
     liveKind: "app",
     results: [
       { value: "6", label: "AI/ML systems behind one conversation" },
-      { value: "~2.5 GB", label: "backend image, down from ~6–8 GB" },
+      { value: "~143 → 37 s", label: "worst-case first voice reply after idle" },
       { value: "on-device", label: "facial-emotion inference in the browser" },
       { value: "DSM-5", label: "retrieval grounding every reply" },
     ],

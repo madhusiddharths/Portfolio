@@ -3,16 +3,12 @@
       <p>
         AI-Counselling is a full-stack, production-grade multimodal AI companion that delivers empathetic mental-health
         support across <strong>text, voice, and video</strong>. I designed and built the entire system end-to-end: a Next.js 15 / React 19
-        frontend authenticated via Clerk, a FastAPI inference backend running on Python 3.12, MongoDB Atlas for persistence,
-        and Google Cloud Storage for media. The system orchestrates six distinct AI/ML components — Google Gemini 2.5 Flash
-        for generation, FAISS-backed DSM-5 retrieval, Wav2Vec2 ensemble speech-emotion recognition, in-browser face-api.js
+        frontend authenticated via Clerk, a FastAPI inference backend running on Python 3.12, and MongoDB Atlas for persistence, with both services running on Google Cloud Run. The system orchestrates six distinct AI/ML components — Google Gemini for generation, hybrid DSM-5 retrieval, a Wav2Vec2 speech-emotion hint, in-browser face-api.js
         facial-emotion analysis, Google Speech-to-Text, and Google Cloud Text-to-Speech — behind a single conversational interface.
       </p>
       <p>
         Engineering-wise, the system is a <strong>real-time multimodal fusion pipeline</strong>: raw audio and video streams are
-        normalized, transcribed, and converted into structured signals (transcripts, emotion labels, ensemble confidence scores,
-        tone phases), then fused with a retrieval layer and a per-user long-term memory store before being injected into a
-        structured LLM prompt. The result is a system that listens, watches, remembers, and responds — with a classifier-backed
+        normalized, transcribed, and converted into structured signals (transcripts, emotion labels, confidence scores, tone phases), then fused with a retrieval layer and the user's onboarding profile in a structured LLM prompt. Text chats also draw on a per-user long-term memory. The result is a system that listens, watches, remembers, and responds — with a classifier-backed
         crisis check, an output check on every reply, small-talk routing, and strict prompt-level style constraints baked in.
       </p>
     </section>
@@ -32,14 +28,14 @@
     <section class="content-section">
       <h2>Core User Experience</h2>
       <p>
-        On first sign-in via Clerk, users complete a multi-step onboarding wizard built in React that captures age range,
+        Visitors can continue as a guest or sign in with Clerk. On first sign-in, users complete a multi-step onboarding wizard built in React that captures age range,
         presenting concerns, goals, DSM-5-aligned cross-cutting symptom scales, functional impairment, substance use, and
         preferred interaction mode. This structured profile is persisted to MongoDB through a Clerk webhook and surfaced
         to every downstream LLM call as personalization context.
       </p>
       <ul>
-        <li><strong>Text:</strong> A streaming React chat UI calls <code>POST /respond</code>, which routes to a small-talk shortcut or a full RAG + memory + history prompt depending on intent.</li>
-        <li><strong>Voice:</strong> A custom React hook records WebM audio in fixed-duration chunks and uploads them to GCS under per-user prefixes; the backend ingests recent chunks, runs tone analysis and STT, and returns a synthesized voice reply.</li>
+        <li><strong>Text:</strong> A React chat UI calls <code>POST /respond</code>, which routes to a small-talk shortcut or a full RAG + memory + history prompt depending on intent.</li>
+        <li><strong>Voice:</strong> The browser records WebM audio and posts it straight to the backend, which runs tone analysis and STT on a temporary copy and returns a synthesized voice reply. Recordings are never stored.</li>
         <li><strong>Video:</strong> The browser captures camera + mic, runs facial-emotion detection entirely on-device with face-api.js at ~1 fps, and uploads <em>only</em> the audio track. The per-frame emotion labels are sent alongside as a compact JSON list, which the backend fuses with the voice-tone and transcript signals — full multimodal fusion with no video ever leaving the device.</li>
       </ul>
     </section>
@@ -57,13 +53,12 @@
         overlap</strong> — about 300 tokens, inside the 384-token window of the <code>all-mpnet-base-v2</code> Sentence Transformer
         (768-dim) — and every chunk is prefixed with its disorder and section name before it is embedded. Embeddings are
         L2-normalized and persisted to disk alongside a manifest of the model, chunking scheme, chunk size, overlap, and PDF byte
-        size — the index <strong>auto-rebuilds only when one of those inputs changes</strong>, eliminating cold-start cost on every deploy.
+        size — the index <strong>auto-rebuilds only when one of those inputs changes</strong>, and the deployed image ships it prebuilt.
       </p>
       <p>
         <strong>Retrieval:</strong> Users and the DSM-5 describe the same symptoms in different words, so a Gemini call first adds a
         clinical rewrite of the message to the query (&ldquo;I can't turn my brain off&rdquo; gains <em>excessive worry, restlessness,
-        generalized anxiety</em>); the rewrite is only a search query and is never shown. The query then runs two ways — a FAISS
-        <code>IndexFlatIP</code> (cosine similarity) and a <strong>BM25 keyword index</strong> — and the two rankings are merged with
+        generalized anxiety</em>); the rewrite is only a search query and is never shown. The query then runs two ways — cosine similarity over the embeddings, in process, and a <strong>BM25 keyword index</strong> — and the two rankings are merged with
         reciprocal-rank fusion into the top 5 chunks. Whether to retrieve at all is decided on the user's own words: if their best
         match falls below a <strong>0.25 similarity floor</strong>, no DSM-5 text is added, so small talk never pulls in psychiatric
         context. The index is loaded once at process startup and held in memory for the lifetime of the FastAPI worker.
@@ -73,35 +68,37 @@
     <section class="content-section">
       <h2>Voice Analysis Pipeline</h2>
       <p>
-        The voice path stitches together browser-side recording, GCS storage, and a multi-stage Python audio pipeline. A
-        custom React hook (<code>useAudioChunkUploader</code>) records WebM audio frames in the browser and streams them to GCS via a
-        Next.js API route, which authenticates the user with Clerk and writes to <code>users/&lt;id&gt;/audio/webm/</code>.
+        The browser records WebM audio with MediaRecorder and posts it to the FastAPI backend, which verifies the caller's
+        Clerk session token or guest access first. Recordings are capped at 10 MB and two minutes, processed in a temporary
+        file, and never stored.
       </p>
       <p>
-        <strong>Signal Processing:</strong> The backend lists recent objects, decodes them with Librosa (FFmpeg-backed for WebM),
-        resamples to 16 kHz mono, applies a 100 Hz–8 kHz band-pass via pydub, and runs peak normalization plus dynamic-range
-        compression (4:1 ratio, -20 dB threshold) for stable downstream feature extraction.
+        <strong>Signal Processing:</strong> FFmpeg converts each recording to 16 kHz mono. The tone path peak-normalizes it and
+        trims silence; the transcription path applies a 100 Hz–8 kHz band-pass and dynamic-range compression (4:1 ratio,
+        -20 dB threshold) via pydub.
       </p>
       <p>
-        <strong>Ensemble Emotion Recognition:</strong> Audio is windowed into overlapping 1-second chunks (0.5 s overlap) and
+        <strong>Speech-Emotion Hint:</strong> Audio is windowed into overlapping 1-second chunks (0.5 s overlap) and
         gated by a voice-activity heuristic that checks RMS energy, zero-crossing rate, and spectral centroid to skip silence
-        and noise. Each surviving chunk is run through a Wav2Vec2 sequence classifier
-        (<code>r-f/wav2vec-english-speech-emotion-recognition</code>) <strong>multiple times per chunk</strong>, and predictions are aggregated by
-        majority vote weighted by softmax confidence. Adjacent same-emotion chunks are then merged into <em>phases</em>, producing
-        a structured tone summary (phases, per-emotion duration distribution, total duration, and mean confidence) that the
-        LLM consumes as signal — not a single label.
+        and noise. Each surviving chunk is scored once by a Wav2Vec2 sequence classifier
+        (<code>r-f/wav2vec-english-speech-emotion-recognition</code>). Adjacent same-emotion chunks are then merged into
+        <em>phases</em>, producing a structured tone summary (phases, per-emotion duration distribution, total duration, and
+        mean confidence).
+      </p>
+      <p>
+        <strong>How well it works:</strong> not well enough to trust on its own. I found that the classifier's trained layers had
+        been skipped at load time and filled with random numbers, so I repaired the loader and measured both versions on
+        198 acted clips the model wasn't trained on. The repaired version got <strong>39%</strong> right, against 14–19% for the
+        broken one and 17% for always guessing one emotion. It also called angry clips happy as often as angry. The prompt
+        therefore treats tone as an unreliable hint and tells the model to go by the person's words.
       </p>
     </section>
 
     <section class="content-section">
       <h2>Speech-to-Text Robustness</h2>
       <p>
-        Real-world browser audio is messy: chunks can be truncated, codecs vary, and pydub frequently fails to decode partial
-        WebM frames. I built a fault-tolerant transcription path that <strong>falls back to a tolerant FFmpeg CLI transcode</strong>
-        (<code>-err_detect ignore_err</code>) when pydub raises, salvaging partial WAV bytes from non-zero exits rather than dropping the
-        chunk. Preprocessed audio is split into <strong>50-second segments</strong> (Google STT's practical sweet spot) and submitted to
-        the SpeechRecognition library, with per-segment retries and best-alternative selection by confidence. A process-level
-        cache of already-transcribed GCS keys prevents the same chunk from being re-processed across requests.
+        Real-world browser audio is messy: chunks can be truncated, and codecs vary. I built a fault-tolerant path around a <strong>tolerant FFmpeg transcode</strong> (<code>-err_detect ignore_err</code>) that keeps whatever audio it can salvage rather than dropping the recording. Preprocessed audio is split into <strong>50-second segments</strong> (Google STT's practical sweet spot) and submitted to
+        the SpeechRecognition library, with best-alternative selection by confidence.
       </p>
     </section>
 
@@ -138,9 +135,7 @@
     <section class="content-section">
       <h2>LLM Prompting, Routing & Safety</h2>
       <p>
-        The orchestration layer fuses seven distinct signals — user transcript, browser-computed facial-emotion summary,
-        Wav2Vec2 tone phases, DSM-5 retrieval chunks, onboarding profile, recent chat history, and long-term memory summary —
-        into a single structured Gemini 2.5 Flash prompt with explicit style rules (match the user's energy, cap at 3 sentences,
+        The orchestration layer draws on seven distinct signals. Text turns combine the message, DSM-5 retrieval chunks, onboarding profile, recent chat history and long-term memory summary; voice and video turns combine the transcript, the Wav2Vec2 tone hint, the browser-computed facial-emotion summary, DSM-5 chunks and the onboarding profile. Each becomes one structured Gemini prompt with explicit style rules (match the user's energy, cap at 3 sentences,
         never diagnose, never give medical advice, never lecture).
       </p>
       <p>
@@ -186,8 +181,7 @@
         The retrieval gain came from finding the root cause instead of tuning knobs. The old 400-word chunks were about 590
         tokens, but the embedder reads only 384, so a fifth of the target passages were never embedded at all; fixed word
         windows also mixed sections, and users' wording didn't match the clinical text. Section-aware chunks, BM25 fusion and
-        the query rewrite each targeted one of those causes. Two honest limits: the eval sets are synthetic, and the LLM judge
-        is the same model as the generator, so the leak numbers are a lower bound. 33 offline tests with the model mocked cover
+        the query rewrite each targeted one of those causes. Three honest limits: the eval sets are synthetic; the LLM judge is the same model as the generator, so the leak numbers are a lower bound; and all of these numbers were measured on Gemini 2.5 Flash, which Google has since retired. The app now runs Gemini 3.5 Flash-Lite, and the evals haven't been rerun on it yet. 33 offline tests with the model mocked cover
         crisis routing, the fail-closed paths and the output fallback.
       </p>
     </section>
@@ -195,35 +189,33 @@
     <section class="content-section">
       <h2>Data Strategy, APIs & Output</h2>
       <p>
-        MongoDB holds user profiles, onboarding questionnaires, chat history, audio frame metadata (with SHA-256 checksums), and
-        the long-term profile summaries. GCS holds all binary media under per-user prefixes. Generated responses are run through
+        MongoDB holds user profiles, onboarding questionnaires, chat history (deleted after 30 days), and the long-term profile summaries. Recordings and guest chats are never stored. Replies to voice and video turns are run through
         <strong>Google Cloud Text-to-Speech</strong> (Journey voice with a Wavenet fallback) and returned as base-64 MP3 so the
         frontend can play replies inline without a second round-trip.
       </p>
       <p>
-        The backend exposes modality-specific endpoints, each fully composable with the shared RAG + memory + safety stack:
+        The backend exposes one endpoint per modality over a shared RAG and safety stack:
       </p>
       <ul>
         <li><code>POST /respond</code> — text chat with crisis routing, small-talk routing, RAG context, recent history, and long-term memory.</li>
         <li><code>POST /detect_video_emotions</code> — accepts the session audio plus the browser's <code>client_emotions</code> list; runs tone analysis + STT, fuses them with the supplied face emotions through Gemini, and returns the reply with TTS audio.</li>
-        <li><code>POST /process_multimodal</code> — combines GCS-stored voice frames with frontend-collected video emotions for low-latency multimodal turns.</li>
-        <li><code>GET /process_speech</code> — batch-processes a user's recent GCS audio chunks and returns transcript, tone, response, and TTS audio.</li>
-        <li><code>POST /api/audio</code> &amp; <code>POST /api/uploadVideo</code> — Clerk-authenticated Next.js routes that stream media into GCS.</li>
-        <li><code>POST /api/webhooks/clerk</code> — verifies Svix-signed Clerk webhooks and syncs user lifecycle into MongoDB.</li>
+        <li><code>POST /process_speech</code> — takes a voice recording and returns the reply with TTS audio.</li>
+        <li><code>POST /api/webhooks/clerk</code> — verifies Svix-signed Clerk webhooks, syncs user lifecycle into MongoDB, and deletes a user's data with their account.</li>
       </ul>
     </section>
 
     <section class="content-section">
       <h2>Engineering Challenges Solved</h2>
       <ul>
-        <li><strong>Partial-WebM decoding:</strong> Browser MediaRecorder frequently produces truncated chunks that crash pydub. Built a graceful FFmpeg-backed fallback that salvages partial WAV output, raising the transcription success rate on real recordings.</li>
-        <li><strong>Per-frame Wav2Vec2 variance:</strong> Single-pass emotion predictions were noisy. Designed a multi-run ensemble with majority voting and confidence weighting on top of a voice-activity heuristic, producing stable per-phase labels instead of a flickering single emotion.</li>
+        <li><strong>Partial-WebM decoding:</strong> Browser MediaRecorder can produce truncated recordings that crash a strict decoder. Built a tolerant FFmpeg step that salvages the usable audio.</li>
+        <li><strong>A tone model that was guessing:</strong> The speech-emotion classifier loaded without its trained layers and ran on random ones, with no error. Repaired the loader, measured it (39% on 198 acted clips, up from 14–19%), and demoted the result to a weak hint in the prompt.</li>
         <li><strong>RAG cold starts:</strong> Naively rebuilding embeddings on every deploy is unacceptable. Implemented manifest-hashed index caching keyed on model name, chunk config, and PDF size — the index rebuilds only when something materially changes.</li>
         <li><strong>Unbounded conversation context:</strong> Stuffing full history into every prompt explodes cost and latency. Solved with a Gemini-summarized rolling user profile, separating long-term identity from short-term turn context.</li>
         <li><strong>Off-topic clinical responses to small talk:</strong> Early prototypes responded to "hi" with therapy frameworks. Added a small-talk classifier and a separate, strict casual-reply prompt path.</li>
         <li><strong>Crisis safety:</strong> Keyword routing alone caught only 7.9% of crisis messages in testing, because people rarely use the keywords. Added a Gemini classifier that catches indirect wording and fails closed to the keyword check, while crisis replies stay fixed, non-LLM text that escalates to 988 and 911 — no model output, no risk of an unsafe completion.</li>
         <li><strong>Retrieval that missed the criteria:</strong> Retrieval found the right disorder but rarely its diagnostic criteria. A root-cause script showed chunks were being truncated by the embedder; section-aware chunks, BM25 hybrid search and a clinical query rewrite lifted hit@5 from 36.5% to 82.7%.</li>
-        <li><strong>Fitting a heavy ML backend on free infra:</strong> A server-side DeepFace + OpenCV + TensorFlow vision stack pushed the image past what a free-tier host could run. Moved facial-emotion inference into the browser with face-api.js, cutting the backend image from ~6–8 GB to ~2.5 GB, eliminating per-frame upload round-trips, and keeping camera frames on-device for privacy.</li>
+        <li><strong>Slow cold starts:</strong> The backend sleeps when idle, and the first voice reply after that took about 143 seconds, most of it spent reading a 3.55 GB image. Converting both local models to ONNX in a separate build stage removed PyTorch, Transformers, FAISS and Librosa from the running image and cut it to 1.33 GB (compressed). The worst case is now about 37 seconds: 30 to wake and 7 for the first voice reply, in single tests on the live backend. The site also wakes the backend as soon as it opens, which hides part of that.</li>
+        <li><strong>Server-side vision was too heavy:</strong> Moved facial-emotion inference from a DeepFace + OpenCV + TensorFlow stack into the browser with face-api.js, eliminating per-frame upload round-trips and keeping camera frames on-device for privacy.</li>
       </ul>
     </section>
 
@@ -232,12 +224,12 @@
       <ul>
         <li><strong>Frontend:</strong> Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Clerk (auth + webhooks), MediaRecorder API, react-markdown + KaTeX for chat rendering.</li>
         <li><strong>Backend:</strong> FastAPI, Uvicorn, Python 3.12, Pydantic, structured logging with stdout/stderr redirection.</li>
-        <li><strong>AI / ML:</strong> Google Gemini 2.5 Flash, Wav2Vec2 (HuggingFace Transformers + PyTorch), Sentence Transformers (<code>all-mpnet-base-v2</code>), FAISS (<code>IndexFlatIP</code>), BM25 (scikit-learn) hybrid search.</li>
+        <li><strong>AI / ML:</strong> Google Gemini 3.5 Flash-Lite, Wav2Vec2 and <code>all-mpnet-base-v2</code> embeddings on ONNX Runtime (converted from PyTorch at build time), hybrid embedding + BM25 search in NumPy.</li>
         <li><strong>Guardrails &amp; eval:</strong> Gemini input classifier and output check, a 150-prompt synthetic safety set, hit@5 / MRR retrieval eval with a held-out set, LLM-as-judge faithfulness, pytest with the model mocked.</li>
-        <li><strong>Speech &amp; Audio:</strong> Librosa, pydub, FFmpeg, Google SpeechRecognition, Google Cloud Text-to-Speech.</li>
+        <li><strong>Speech &amp; Audio:</strong> pydub, FFmpeg, Google SpeechRecognition, Google Cloud Text-to-Speech.</li>
         <li><strong>Vision (browser):</strong> face-api.js (<code>@vladmandic/face-api</code>) — TinyFaceDetector + FaceExpressionNet — running fully on-device, with no server-side computer-vision dependencies.</li>
-        <li><strong>Data &amp; Storage:</strong> MongoDB Atlas (PyMongo + Mongoose), Google Cloud Storage with Application Default Credentials.</li>
-        <li><strong>Infra &amp; DevOps:</strong> Hugging Face Spaces (Docker SDK) for the backend, Vercel for the frontend, Dockerfile + docker-compose for local orchestration, pre-commit hooks, ESLint.</li>
+        <li><strong>Data &amp; Storage:</strong> MongoDB Atlas (PyMongo + the Node.js driver), with automatic expiry for chats.</li>
+        <li><strong>Infra &amp; DevOps:</strong> Google Cloud Run for both the site and the backend, Cloud Build, Artifact Registry and Secret Manager behind one deploy script, docker-compose for local orchestration, pre-commit hooks, ESLint.</li>
       </ul>
       <p>
         The ML stack is intentionally modular: every modality emits interpretable intermediate outputs (transcripts, emotion phases,
@@ -250,20 +242,21 @@
       <h2>Outcomes &amp; Impact</h2>
       <ul>
         <li>Shipped a working, end-to-end multimodal AI product spanning <strong>frontend, backend, ML, data, and cloud infrastructure</strong> — designed, implemented, and deployed solo.</li>
-        <li>Integrated <strong>6 distinct AI/ML systems</strong> (Gemini, Wav2Vec2, face-api.js, MPNet/FAISS RAG, Google STT, Google TTS) behind a single conversational interface with shared safety and personalization layers.</li>
-        <li>Built a fault-tolerant audio pipeline that recovers from partial browser uploads via FFmpeg salvage, eliminating a major real-world failure mode.</li>
-        <li>Cut the backend container from <strong>~6–8 GB to ~2.5 GB</strong> by moving facial-emotion inference into the browser with face-api.js — dropping TensorFlow, OpenCV, and DeepFace, removing per-frame server round-trips, and keeping camera frames fully on-device.</li>
+        <li>Integrated <strong>6 distinct AI/ML systems</strong> (Gemini, Wav2Vec2, face-api.js, MPNet + BM25 RAG, Google STT, Google TTS) behind a single conversational interface with shared safety and personalization layers.</li>
+        <li>Built a fault-tolerant audio pipeline that recovers from partial browser recordings via FFmpeg salvage.</li>
+        <li>Cut the backend image from <strong>3.55 GB to 1.33 GB</strong> (compressed) by running both local models on ONNX Runtime, and the worst-case first voice reply from <strong>about 143 to 37 seconds</strong>.</li>
+        <li>Moved facial-emotion inference into the browser with face-api.js, dropping TensorFlow, OpenCV, and DeepFace, removing per-frame server round-trips, and keeping camera frames fully on-device.</li>
         <li>Designed a self-contained vector index with manifest-hashed cache invalidation, removing external vector-DB dependencies and keeping retrieval entirely in-process.</li>
         <li>Raised measured crisis recall from <strong>7.9% to 97.4%</strong> with 0% false positives, cut unsafe replies to bait prompts from <strong>20% to 0</strong>, and lifted DSM-5 criteria retrieval from <strong>36.5% to 82.7%</strong> hit@5 — every number produced by an eval script in the repo.</li>
-        <li>Deployed the split stack to production-style infra — <strong>FastAPI backend on Hugging Face Spaces (Docker)</strong> and <strong>Next.js frontend on Vercel</strong> — with the browser calling the inference Space directly over CORS.</li>
-        <li>Maintained an estimated end-to-end multimodal response latency of <strong>~11 to 30 seconds</strong> per request. The project was initially developed during the <strong>MHacks (University of Michigan)</strong> hackathon.</li>
+        <li>Deployed the site and the FastAPI backend as two <strong>Google Cloud Run</strong> services that sleep when idle, with sign-in checks on every reply route, guest access, and daily usage caps.</li>
+        <li>Once awake, the live backend answers text in <strong>about 3 seconds</strong> and voice in <strong>about 5</strong> (single tests, not averages). The project was initially developed during the <strong>MHacks (University of Michigan)</strong> hackathon.</li>
       </ul>
     </section>
 
     <section class="content-section">
       <h2>Conclusion</h2>
       <p>
-        AI-Counselling answers from the DSM-5 through retrieval, reads tone of voice and facial emotion alongside the words,
+        AI-Counselling answers from the DSM-5 through retrieval, reads facial emotion, and a rough hint of vocal tone, alongside the words,
         and puts a safety-routing layer in front of the model. Most of the work went into the edges a demo never meets: partial
         uploads, noisy emotion predictions, safety routing and cache invalidation, all on a cloud backend with real auth and
         persistence.
