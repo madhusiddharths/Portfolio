@@ -236,15 +236,14 @@ export const PIPELINES: Record<string, Pipeline> = {
   /* ------------------------------------------------------------------ */
   "ai-counselling": {
     summary:
-      "Three tiers. A Next.js 15 app on Vercel handles Clerk auth, the chat/voice/video UI and in-browser facial-emotion detection, and uploads recordings to Google Cloud Storage. It calls a Dockerised FastAPI backend on a Hugging Face Space directly. The backend fuses the message, voice tone, transcript, emotion counts, retrieved DSM-5 passages, a MongoDB long-term memory and the questionnaire into one Gemini prompt — behind a keyword + Gemini crisis classifier that escalates emergencies to 988 — and returns text plus Google TTS audio after an output check for diagnosis, medication and harm. A 150-prompt safety set and a held-out retrieval set measure both.",
+      "Two Google Cloud Run services. A Next.js 15 site handles Clerk auth, the chat/voice/video UI and in-browser facial-emotion detection. The browser calls a Dockerised FastAPI backend directly and sends recordings straight to it; they are never stored. The backend builds one Gemini prompt per turn from the message or transcript, retrieved DSM-5 passages and the questionnaire, plus a MongoDB long-term memory for text chats, or facial-emotion counts and a weak voice-tone hint for voice and video — behind a keyword + Gemini crisis classifier that escalates emergencies to 988 — and returns text plus Google TTS audio after an output check for diagnosis, medication and harm. A 150-prompt safety set and a held-out retrieval set measure both.",
     stages: ["client", "capture", "backend", "context", "reason", "reply"],
     nodes: [
-      { id: "ui", label: "Next.js app", tech: "Vercel · Clerk auth", kind: "ui", col: 0, row: 1, at: "core-user-experience" },
+      { id: "ui", label: "Next.js app", tech: "Cloud Run · Clerk auth", kind: "ui", col: 0, row: 1, at: "core-user-experience" },
       { id: "face", label: "Facial emotion", tech: "face-api.js · in browser", kind: "model", col: 1, row: 0, at: "in-browser-facial-emotion-detection" },
-      { id: "gcs", label: "GCS media", tech: "users/<id>/ prefixes", kind: "store", col: 1, row: 2, at: "voice-analysis-pipeline" },
-      { id: "api", label: "FastAPI", tech: "Docker · HF Space", kind: "serve", col: 2, row: 1, at: "voice-analysis-pipeline" },
-      { id: "stt", label: "Speech + tone", tech: "Google STT · pitch/energy", kind: "transform", col: 3, row: 2, at: "speech-to-text-robustness" },
-      { id: "rag", label: "DSM-5 retrieval", tech: "FAISS + BM25 · query rewrite", kind: "store", col: 3, row: 0, at: "retrieval-augmented-generation-over-the-dsm-5" },
+      { id: "api", label: "FastAPI", tech: "Docker · Cloud Run", kind: "serve", col: 2, row: 1, at: "voice-analysis-pipeline" },
+      { id: "stt", label: "Speech + tone", tech: "Google STT · Wav2Vec2 hint", kind: "transform", col: 3, row: 2, at: "speech-to-text-robustness" },
+      { id: "rag", label: "DSM-5 retrieval", tech: "MPNet + BM25 · query rewrite", kind: "store", col: 3, row: 0, at: "retrieval-augmented-generation-over-the-dsm-5" },
       { id: "mem", label: "Long-term memory", tech: "MongoDB · summaries", kind: "store", col: 3, row: 1, at: "long-term-memory-conversation-state" },
       { id: "safety", label: "Safety + routing", tech: "crisis classifier · small talk", kind: "agent", col: 4, row: 1, at: "llm-prompting-routing-safety" },
       { id: "evals", label: "Guardrails + eval", tech: "150-prompt safety set · output check", kind: "eval", col: 4, row: 2.2, at: "guardrails-evaluation" },
@@ -253,10 +252,9 @@ export const PIPELINES: Record<string, Pipeline> = {
     ],
     edges: [
       { from: "ui", to: "face", data: "webcam frames" },
-      { from: "ui", to: "gcs", data: "audio / video" },
       { from: "face", to: "api", data: "emotion counts" },
-      { from: "ui", to: "api", data: "message" },
-      { from: "gcs", to: "stt", data: "recording" },
+      { from: "ui", to: "api", data: "message · audio" },
+      { from: "api", to: "stt", data: "recording" },
       { from: "stt", to: "safety", data: "transcript + tone" },
       { from: "api", to: "safety", data: "turn" },
       { from: "evals", to: "safety", data: "crisis screen · output check" },
