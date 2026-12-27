@@ -9,7 +9,7 @@
   </defs>
 
   <rect x="0" y="0" width="1440" height="900" rx="18" fill="#f7f7fb"/>
-  <text x="40" y="46" font-size="21" font-weight="700" fill="#322f49">AI-Counselling — end-to-end multimodal architecture</text>
+  <text x="40" y="46" font-size="21" font-weight="700" fill="#322f49">Serenity AI — end-to-end multimodal architecture</text>
 
   <!-- ============ LAYER 1: BROWSER / SITE ON CLOUD RUN ============ -->
   <rect x="40" y="70" width="1360" height="190" rx="14" fill="#ffffff" stroke="#e6e4f0"/>
