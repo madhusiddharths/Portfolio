@@ -177,7 +177,7 @@ export const PROJECTS: Project[] = [
     name: "Serenity AI",
     domain: "Multimodal Mental-Health Companion",
     summary:
-      "A counselling assistant that grounds its replies in the DSM-5 through retrieval, reads facial emotion and a rough hint of vocal tone alongside the words, and keeps long-term memory, with a safety-routing layer in front of the model.",
+      "A mental-health companion that grounds its replies in the DSM-5 through retrieval, reads facial emotion and a rough hint of vocal tone alongside the words, and keeps long-term memory, with a safety-routing layer in front of the model.",
     tech: ["FastAPI", "GCP", "MongoDB", "TypeScript", "Docker", "Node.js", "Python", "Gemini API", "Hugging Face", "PyTorch", "NLP"],
     thumb: `${IMG}/ai_chatbot.png`,
     repo: "https://github.com/madhusiddharths/aicounselling",
