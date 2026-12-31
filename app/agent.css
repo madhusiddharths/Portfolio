@@ -2009,95 +2009,75 @@ html:has(.ag) {
 }
 
 /* ---------------------------------------------------------------------------
-   ABOUT — profile, memory, runs (experience), checkpoints (education)
+   ABOUT — photo + profile, runs (experience), checkpoints (education)
    --------------------------------------------------------------------------- */
+/* the photo is as tall as the intro + answers beside it, so both end level:
+   one line per answer when there is room, two when there is not */
+.about-wrap {
+  container-type: inline-size;
+}
 .about-grid {
+  --photo: 164px;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: clamp(2rem, 5vw, 4rem);
+  grid-template-columns: var(--photo) minmax(0, 1fr);
+  gap: clamp(1.75rem, 4vw, 3.25rem);
   align-items: start;
 }
+.about-photo {
+  width: var(--photo);
+  aspect-ratio: 1;
+}
+.about-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 30%;
+}
 .about-lead {
-  margin: 0 0 1.4rem;
+  margin: -6px 0 14px; /* cap height level with the photo's top edge */
   font-size: clamp(1.25rem, 2vw, 1.5rem);
   line-height: 1.45;
   font-weight: 500;
   letter-spacing: -0.015em;
   color: #fff;
 }
-.about-body {
-  margin: 0 0 1.6rem;
-  font-size: 1.02rem;
-  line-height: 1.75;
-  color: var(--muted);
-}
-.about-note {
+.about-qa {
   margin: 0;
-  font: 500 12px/1.6 var(--mono);
-  color: var(--faint);
 }
-.about-note span {
+.about-qa-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 2px 20px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.about-qa-row:last-child {
+  padding-bottom: 0;
+}
+.about-qa dt {
+  font: 400 12px/1.7 var(--mono);
   color: var(--red-ink);
 }
-.about-note a {
-  color: var(--ink);
-  border-bottom: 1px solid var(--red);
-}
-.principle {
-  --cover: #0d0d13;
-  padding: 1.1rem 1.2rem 1.2rem;
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  background: #0d0d13;
-  font-family: var(--mono);
-}
-.principle-h {
-  margin: 0 0 0.9rem;
-  font-size: 11px;
-  color: var(--ink);
-}
-.principle-h span {
-  color: var(--faint);
-}
-.principle-q {
-  margin: 0 0 1.2rem;
-  font-size: 13px;
-  line-height: 1.7;
-  color: #8fd18f;
-}
-.principle-q span {
-  color: #5b8a5b;
-}
-.principle-k {
-  margin: 0 0 0.5rem;
-  font-size: 9.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
-.principle-caps {
-  list-style: none;
+.about-qa dd {
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
 }
-.principle-caps li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-  font-size: 11px;
-  color: var(--ink);
+@container (max-width: 889px) {
+  .about-grid {
+    --photo: 232px;
+  }
 }
-.principle-caps i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--wire);
+@container (max-width: 680px) {
+  .about-grid {
+    --photo: 200px;
+  }
+  .about-qa-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .sub-h {
   margin: clamp(2.5rem, 5vw, 3.5rem) 0 1rem;
