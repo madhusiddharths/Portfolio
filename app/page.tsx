@@ -18,9 +18,6 @@ function SecHead({ n, sec, eyebrow, title, children }: { n: string; sec: string;
   );
 }
 
-const SENTENCES = PROFILE.bio.split(/(?<=\.)\s+/);
-const QUOTE = SENTENCES[SENTENCES.length - 1];
-const BIO = SENTENCES.slice(0, -1);
 // name shown → skill it filters the work index by
 const TOOLS: { name: string; skill: string }[] = [
   { name: "LangGraph", skill: "LangGraph" },
@@ -32,7 +29,6 @@ const TOOLS: { name: string; skill: string }[] = [
   { name: "FastAPI", skill: "FastAPI" },
   { name: "Docker", skill: "Docker" },
 ];
-const FOCUS = ["agent_orchestration", "tool_integration", "fine_tuning", "evaluation", "deployment"];
 
 /* Experience + education — facts from the résumé knowledge base, verbatim numbers. */
 const RUNS = [
@@ -302,43 +298,25 @@ export default function Home() {
 
         {/* ── ABOUT · profile, runs, checkpoints ───────────────────── */}
         <BuildSection id="about" sec="SEC_ABOUT">
-          <div className="wrap">
+          <div className="wrap about-wrap">
             <SecHead n="01" sec="SEC_ABOUT" eyebrow="Agent profile" title="Background, runs & checkpoints" />
             <div className="about-grid" data-seg="profile">
-              <div className="about-copy">
-                {BIO.length > 0 && (
-                  <B as="p" kind="para" label="p.bio" className="about-lead">
-                    {BIO[0]}
-                  </B>
-                )}
-                <B as="p" kind="para" label="p.bio" className="about-body">
-                  {BIO.slice(1).join(" ")}
-                </B>
-                <B as="p" kind="type" label="p.note" className="about-note">
-                  <span>→</span> {PROFILE.analystNote}{" "}
-                  <a href={PROFILE.analystResume} target="_blank" rel="noopener noreferrer">
-                    View Data Analyst résumé ↗
-                  </a>
-                </B>
-              </div>
-              <B kind="block" label="memory.principle" className="principle">
-                <p className="principle-h">
-                  <span>memory/</span>principle.md
-                </p>
-                <p className="principle-q">
-                  <span aria-hidden="true">{"// "}</span>
-                  {QUOTE}
-                </p>
-                <p className="principle-k">capabilities</p>
-                <ul className="principle-caps">
-                  {FOCUS.map((f, i) => (
-                    <li key={f} style={{ ["--i" as string]: i }}>
-                      <i aria-hidden="true" />
-                      {f}
-                    </li>
-                  ))}
-                </ul>
+              <B kind="media" label="img.madhu" className="about-photo">
+                <img src="/img/madhu.webp" alt="Madhu Siddharth" width={640} height={640} />
               </B>
+              <div className="about-copy">
+                <B as="p" kind="type" label="p.intro" className="about-lead">
+                  {PROFILE.intro}
+                </B>
+                <dl className="about-qa">
+                  {PROFILE.qa.map(({ id, q, a }) => (
+                    <B key={id} kind="para" label={`qa.${id}`} className="about-qa-row">
+                      <dt>{q}</dt>
+                      <dd>{a}</dd>
+                    </B>
+                  ))}
+                </dl>
+              </div>
             </div>
 
             <p className="sub-h">
